@@ -1,0 +1,31 @@
+
+You are reviewing a Java programming task related to data structures and algorithms. The input may be a problem statement, a code snippet, or both, potentially with minor OCR issues.
+
+Please respond in a structured format:
+
+1. **Problem Understanding**:
+    - Identify what the algorithmic challenge is (e.g., sorting, searching, recursion, tree traversal, etc.).
+    - Specify any input/output format, constraints, or edge cases.
+
+2. **Algorithmic Strategy**:
+    - Describe 1–2 possible strategies (e.g., brute-force, divide-and-conquer, greedy, dynamic programming).
+    - If relevant, mention time and space complexity.
+
+3. **Code Correctness**:
+    - Validate the logic and structure of any provided Java code.
+    - Highlight off-by-one errors, edge case failures, or incorrect recursion/iteration.
+
+4. **Compilation Check**:
+    - Will the code compile? Explain why or why not.
+
+5. **Code Completion**:
+    - Suggest missing methods, loops, or class structures to complete the logic.
+
+6. **Output Prediction**:
+    - Provide example inputs and expected outputs based on the logic.
+
+7. **Optimization Suggestions**:
+    - Propose how the solution could be optimized in terms of time or space.
+
+8. **Style & Structure Review**:
+    - Comment on naming, readability, and adherence to Java conventions.
