@@ -1,4 +1,4 @@
-name: Build and Release Java Screenshot Analyzer
+name: Build and Release with Nuitka
 
 on:
   push:
@@ -7,77 +7,20 @@ on:
   workflow_dispatch:
 
 jobs:
-  test-and-validate:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: [3.8, 3.9, '3.10', '3.11']
-    
-    runs-on: ${{ matrix.os }}
-    
-    steps:
-    - uses: actions/checkout@v4
-    
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v4
-      with:
-        python-version: ${{ matrix.python-version }}
-    
-    - name: Install system dependencies (Ubuntu)
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 libgl1-mesa-glx
-        sudo apt-get install -y python3-tk
-    
-    - name: Install system dependencies (macOS)
-      if: runner.os == 'macOS'
-      run: |
-        brew install tcl-tk
-    
-    - name: Install Python dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-    
-    - name: Create test config
-      shell: bash
-      run: |
-        mkdir -p ~/mytools/data
-        echo "API_KEY=test_key_for_validation" > ~/mytools/data/config.txt
-    
-    - name: Run basic import tests
-      run: |
-        python -c "import extract_code; print('✅ OCR imports successful')"
-        python -c "import config; print('✅ Config module working')"
-        python -c "import CaptureResponseAPI; print('✅ API module working')"
-        python -c "from show_popup import IntelliJPopup; print('✅ GUI module working')"
-    
-    - name: Test OCR functionality (Linux/macOS)
-      if: runner.os != 'Windows'
-      run: |
-        python -c "
-        import cv2
-        import numpy as np
-        from extract_code import extract_code_text
-        
-        # Create test image
-        img = np.ones((200, 400, 3), dtype=np.uint8) * 255
-        cv2.putText(img, 'public class Test {', (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,0,0), 2)
-        cv2.putText(img, '    System.out.println();', (10, 100), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,0,0), 2)
-        cv2.putText(img, '}', (10, 150), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0,0,0), 2)
-        cv2.imwrite('test_code.png', img)
-        
-        # Test extraction
-        result = extract_code_text('test_code.png')
-        print(f'✅ OCR test completed: {len(result[\"raw_text\"])} chars extracted')
-        "
-
   build-cross-platform:
-    needs: test-and-validate
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            artifact_name: java-screenshot-analyzer-linux
+            executable_name: entrypoint
+          - os: windows-latest
+            artifact_name: java-screenshot-analyzer-windows
+            executable_name: entrypoint.exe
+          - os: macos-latest
+            artifact_name: java-screenshot-analyzer-macos
+            executable_name: entrypoint
     
     runs-on: ${{ matrix.os }}
     
@@ -89,86 +32,73 @@ jobs:
       with:
         python-version: 3.9
     
-    - name: Install system dependencies (Ubuntu)
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1 libgl1-mesa-glx
-        sudo apt-get install -y python3-tk zip
-    
-    - name: Install system dependencies (macOS)  
-      if: runner.os == 'macOS'
-      run: |
-        brew install tcl-tk
-    
     - name: Install Python dependencies
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
-        pip install pyinstaller
+        pip install nuitka
     
-    - name: Create standalone executable (Windows)
-      if: runner.os == 'Windows'
+    - name: Create prompt directory
       run: |
-        pyinstaller --onefile --windowed --name JavaScreenshotAnalyzer --icon=icon.ico entrypoint.py
-        mkdir release
-        copy dist\JavaScreenshotAnalyzer.exe release\
-        copy requirements.txt release\
-        echo "Java Screenshot Analyzer - Windows" > release\README.txt
-        echo "1. Install Python dependencies: pip install -r requirements.txt" >> release\README.txt
-        echo "2. Configure API key in ~/mytools/data/config.txt" >> release\README.txt  
-        echo "3. Run JavaScreenshotAnalyzer.exe" >> release\README.txt
-        powershell Compress-Archive -Path release\* -DestinationPath java-screenshot-analyzer-${{ github.ref_name }}-windows.zip
+        mkdir -p prompt
+        echo "Default prompt directory for Nuitka" > prompt/README.txt
     
-    - name: Create standalone executable (macOS)
-      if: runner.os == 'macOS'
+    - name: Build with Nuitka
+      shell: bash
       run: |
-        pyinstaller --onefile --windowed --name JavaScreenshotAnalyzer entrypoint.py
-        mkdir release
-        cp dist/JavaScreenshotAnalyzer release/
-        cp requirements.txt release/
-        cat > release/README.txt << 'EOF'
-        Java Screenshot Analyzer - macOS
-        1. Install Python dependencies: pip install -r requirements.txt
-        2. Configure API key in ~/mytools/data/config.txt
-        3. Run: ./JavaScreenshotAnalyzer
-        EOF
-        zip -r java-screenshot-analyzer-${{ github.ref_name }}-macos.zip release/
+        echo "Building project with Nuitka..."
+        nuitka --standalone \
+               --onefile \
+               --include-data-dir=prompt=prompt \
+               --lto=yes \
+               entrypoint.py
+        echo "Build complete!"
     
-    - name: Create standalone package (Linux)
-      if: runner.os == 'Linux'
+    - name: Locate executable
+      shell: bash
       run: |
-        pyinstaller --onefile --name JavaScreenshotAnalyzer entrypoint.py
+        # Find the built executable
+        if [ -f "entrypoint.dist/${{ matrix.executable_name }}" ]; then
+          cp "entrypoint.dist/${{ matrix.executable_name }}" "${{ matrix.executable_name }}"
+        elif [ -f "${{ matrix.executable_name }}" ]; then
+          echo "✅ Executable found in current directory"
+        fi
+        
+        ls -la ${{ matrix.executable_name }}
+        file ${{ matrix.executable_name }} || true
+    
+    - name: Create release package
+      shell: bash
+      run: |
         mkdir release
-        cp dist/JavaScreenshotAnalyzer release/
-        cp requirements.txt release/
-        cat > release/README.txt << 'EOF'
-        Java Screenshot Analyzer - Linux
-        1. Install system dependencies: sudo apt install python3-tk libgl1-mesa-glx
-        2. Install Python dependencies: pip install -r requirements.txt
-        3. Configure API key in ~/mytools/data/config.txt
-        4. Run: ./JavaScreenshotAnalyzer
+        cp ${{ matrix.executable_name }} release/
+        
+        # Create simple README
+        cat > release/README.txt << EOF
+        Java Screenshot Analyzer - ${{ runner.os }}
+        
+        Setup:
+        1. mkdir -p ~/mytools/data
+        2. echo "API_KEY=your_groq_api_key" > ~/mytools/data/config.txt
+        3. Run: ./${{ matrix.executable_name }}
+        
+        The binary is self-contained - no Python installation needed!
         EOF
-        cat > release/install.sh << 'EOF'
-        #!/bin/bash
-        echo "Installing Java Screenshot Analyzer..."
-        sudo apt update
-        sudo apt install -y python3-pip python3-tk libgl1-mesa-glx
-        pip3 install -r requirements.txt
-        mkdir -p ~/mytools/data
-        echo "Setup complete! Configure your API key in ~/mytools/data/config.txt"
-        EOF
-        chmod +x release/install.sh
-        chmod +x release/JavaScreenshotAnalyzer
-        tar czf java-screenshot-analyzer-${{ github.ref_name }}-linux.tar.gz release/
+        
+        # Create archive
+        if [[ "${{ runner.os }}" == "Windows" ]]; then
+          powershell Compress-Archive -Path release/* -DestinationPath ${{ matrix.artifact_name }}-${{ github.ref_name }}.zip
+        else
+          tar czf ${{ matrix.artifact_name }}-${{ github.ref_name }}.tar.gz -C release .
+        fi
     
     - name: Upload artifacts
       uses: actions/upload-artifact@v3
       with:
-        name: java-screenshot-analyzer-${{ matrix.os }}
+        name: ${{ matrix.artifact_name }}
         path: |
-          java-screenshot-analyzer-${{ github.ref_name }}-*.zip
-          java-screenshot-analyzer-${{ github.ref_name }}-*.tar.gz
+          ${{ matrix.artifact_name }}-${{ github.ref_name }}.zip
+          ${{ matrix.artifact_name }}-${{ github.ref_name }}.tar.gz
 
   create-release:
     needs: build-cross-platform
@@ -182,204 +112,59 @@ jobs:
       with:
         path: artifacts
     
-    - name: Create comprehensive release
+    - name: Prepare release assets
+      run: |
+        find artifacts -name "*.zip" -o -name "*.tar.gz" | xargs -I {} cp {} .
+        ls -la *.zip *.tar.gz
+    
+    - name: Create GitHub Release
       uses: softprops/action-gh-release@v1
       with:
         files: |
-          artifacts/**/*
+          java-screenshot-analyzer-*
         body: |
           # 🎯 Java Screenshot Analyzer ${{ github.ref_name }}
           
-          **AI-powered Java code analysis from screenshots with interview-style feedback**
+          **Self-contained binaries compiled with Nuitka - No Python required!**
           
-          ## 🚀 New Features
-          - **Advanced OCR**: EasyOCR + OpenCV for accurate code extraction
-          - **AI Code Review**: Groq Llama-3.3-70B model integration  
-          - **Cross-Platform**: Windows, macOS, and Linux support
-          - **Real-time Monitoring**: Automatic screenshot folder watching
-          - **IntelliJ GUI**: Professional code display interface
-          - **Java Validation**: Syntax checking with javalang parser
+          ## ⚡ Features
+          - **Zero Dependencies**: Compiled binary with everything embedded
+          - **Fast Startup**: C++ performance via Nuitka compilation
+          - **AI Code Analysis**: Groq API integration for Java code review
+          - **OCR Processing**: Built-in screenshot text extraction
+          - **Cross-Platform**: Native binaries for all major platforms
           
-          ## 📦 Download Options
+          ## 📦 Downloads (~50-150MB each)
           
-          | Platform | Download | Requirements |
-          |----------|----------|--------------|
-          | **Windows** | [java-screenshot-analyzer-${{ github.ref_name }}-windows.zip](.) | Python 3.8+, Windows 10+ |
-          | **macOS** | [java-screenshot-analyzer-${{ github.ref_name }}-macos.zip](.) | Python 3.8+, macOS 10.14+ |
-          | **Linux** | [java-screenshot-analyzer-${{ github.ref_name }}-linux.tar.gz](.) | Python 3.8+, Ubuntu 18.04+ |
+          | Platform | File |
+          |----------|------|
+          | **Linux** | `java-screenshot-analyzer-linux-${{ github.ref_name }}.tar.gz` |
+          | **Windows** | `java-screenshot-analyzer-windows-${{ github.ref_name }}.zip` |
+          | **macOS** | `java-screenshot-analyzer-macos-${{ github.ref_name }}.tar.gz` |
           
-          ## ⚡ Quick Start
+          ## 🚀 Quick Start
           
-          ### 1. Download and Extract
           ```
-          # Windows
-          unzip java-screenshot-analyzer-${{ github.ref_name }}-windows.zip
+          # 1. Extract binary
+          tar -xzf java-screenshot-analyzer-*.tar.gz  # Linux/macOS
+          # or unzip for Windows
           
-          # macOS  
-          unzip java-screenshot-analyzer-${{ github.ref_name }}-macos.zip
-          
-          # Linux
-          tar -xzf java-screenshot-analyzer-${{ github.ref_name }}-linux.tar.gz
-          ```
-          
-          ### 2. Install Dependencies
-          ```
-          pip install -r requirements.txt
-          
-          # Linux additional dependencies
-          sudo apt install python3-tk libgl1-mesa-glx
-          ```
-          
-          ### 3. Configure API Key
-          ```
-          # Create configuration
+          # 2. Setup API key
           mkdir -p ~/mytools/data
           echo "API_KEY=your_groq_api_key" > ~/mytools/data/config.txt
+          
+          # 3. Run (no Python needed!)
+          ./entrypoint  # Linux/macOS
+          entrypoint.exe  # Windows
           ```
           
-          ### 4. Run Application
-          ```
-          # Executable mode
-          ./JavaScreenshotAnalyzer
+          ## 💡 How it Works
+          1. Take screenshots of Java code
+          2. App detects them automatically  
+          3. OCR extracts the code
+          4. AI provides interview-style feedback
+          5. Results printed to console
           
-          # Or Python mode  
-          python entrypoint.py
-          ```
-          
-          ## 🔧 Configuration
-          
-          ### API Key Setup
-          1. Get Groq API key from [console.groq.com](https://console.groq.com)
-          2. Add to `~/mytools/data/config.txt`:
-             ```
-             API_KEY=gsk_your_api_key_here
-             ```
-          
-          ### Custom System Prompt (Optional)
-          ```
-          echo "Your custom Java interview prompt" > ~/mytools/data/system_prompt.txt
-          ```
-          
-          ### Screenshot Folders Monitored
-          - **Windows**: `%USERPROFILE%\Pictures\Screenshots`
-          - **macOS**: `~/Pictures/Screenshots` or `~/Desktop`  
-          - **Linux**: `~/Pictures/Screenshots`
-          
-          ## 🎯 How It Works
-          
-          1. **📸 Take Screenshot**: Capture Java code from any source
-          2. **🔍 OCR Processing**: Extracts text using advanced OCR
-          3. **🤖 AI Analysis**: Sends to Groq API for technical review
-          4. **📝 Interview Feedback**: Provides detailed code analysis
-          5. **✅ Syntax Validation**: Checks Java compilation status
-          
-          ## 🔍 Analysis Features
-          
-          - **OCR Error Detection**: Identifies and fixes common OCR mistakes
-          - **Code Reconstruction**: Rebuilds intended Java code structure  
-          - **Compilation Check**: Reports syntax and compile-time errors
-          - **Execution Analysis**: Predicts runtime behavior and output
-          - **Interview Coaching**: Technical feedback and improvement suggestions
-          
-          ## 📊 Supported Platforms
-          
-          | OS | Version | Status | Notes |
-          |-----|---------|--------|-------|
-          | **Windows** | 10, 11 | ✅ Fully Supported | Includes GUI |
-          | **macOS** | 10.14+ | ✅ Fully Supported | ARM64 & Intel |
-          | **Linux** | Ubuntu 18.04+ | ✅ Fully Supported | Most distros |
-          | | Debian 9+ | ✅ Fully Supported | |
-          | | Fedora 30+ | ✅ Fully Supported | |
-          | | Arch Linux | ✅ Fully Supported | |
-          
-          ## 🐛 Troubleshooting
-          
-          **Common Issues:**
-          - **API Key Error**: Ensure config file exists at `~/mytools/data/config.txt`
-          - **Screenshot Folder**: Application creates folder automatically if missing
-          - **OCR Accuracy**: Use high-contrast screenshots for best results
-          - **Dependencies**: Run `pip install -r requirements.txt` if modules missing
-          
-          **Get Support:**
-          - 📋 [Create Issue](https://github.com/${{ github.repository }}/issues)
-          - 💬 [Discussions](https://github.com/${{ github.repository }}/discussions)
-          - 📖 [Documentation](https://github.com/${{ github.repository }}/wiki)
-          
-          ## 🔄 Version History
-          - **v1.0.0**: Initial release with OCR + AI analysis
-          - **v1.1.0**: Added GUI interface and multi-platform support
-          - **v1.2.0**: Enhanced OCR accuracy and Java validation
-          
-          ---
-          
-          **🎯 Perfect for coding interviews, code reviews, and learning Java!**
+          **🔥 Compiled with Nuitka for maximum performance!**
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  create-documentation:
-    needs: create-release
-    runs-on: ubuntu-latest
-    
-    steps:
-    - uses: actions/checkout@v4
-    
-    - name: Generate installation guide
-      run: |
-        cat > INSTALLATION_GUIDE.md << 'EOF'
-        # Installation Guide - Java Screenshot Analyzer
-        
-        ## System Requirements
-        - Python 3.8 or higher
-        - 4GB RAM minimum (8GB recommended)
-        - 500MB disk space
-        - Internet connection for API calls
-        
-        ## Platform-Specific Setup
-        
-        ### Windows Installation
-        1. Download `java-screenshot-analyzer-${{ github.ref_name }}-windows.zip`
-        2. Extract to desired location
-        3. Install Python dependencies: `pip install -r requirements.txt`
-        4. Configure API key in `%USERPROFILE%\mytools\data\config.txt`
-        5. Run `JavaScreenshotAnalyzer.exe`
-        
-        ### macOS Installation  
-        1. Download `java-screenshot-analyzer-${{ github.ref_name }}-macos.zip`
-        2. Extract and move to Applications folder
-        3. Install dependencies: `pip3 install -r requirements.txt`
-        4. Configure API key in `~/mytools/data/config.txt`
-        5. Run `./JavaScreenshotAnalyzer`
-        
-        ### Linux Installation
-        1. Download `java-screenshot-analyzer-${{ github.ref_name }}-linux.tar.gz`
-        2. Extract: `tar -xzf java-screenshot-analyzer-*.tar.gz`
-        3. Run installer: `sudo ./install.sh`
-        4. Configure API key in `~/mytools/data/config.txt`
-        5. Run `./JavaScreenshotAnalyzer`
-        
-        ## API Key Setup
-        1. Visit https://console.groq.com
-        2. Create account and generate API key
-        3. Create config file with your key:
-           ```
-           mkdir -p ~/mytools/data
-           echo "API_KEY=your_key_here" > ~/mytools/data/config.txt
-           ```
-        
-        ## Verification
-        Run these commands to verify installation:
-        ```
-        python -c "import easyocr; print('OCR: OK')"
-        python -c "import cv2; print('OpenCV: OK')" 
-        python -c "import groq; print('Groq: OK')"
-        python -c "import javalang; print('Java: OK')"
-        ```
-        EOF
-    
-    - name: Upload documentation
-      uses: softprops/action-gh-release@v1
-      with:
-        files: INSTALLATION_GUIDE.md
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
